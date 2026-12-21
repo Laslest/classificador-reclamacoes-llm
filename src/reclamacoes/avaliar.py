@@ -6,6 +6,7 @@ Lê resultados/predicoes_*.jsonl e gera:
 
 Uso:
     python -m reclamacoes.avaliar
+    python -m reclamacoes.avaliar --pasta resultados/dev --teste data/treino.csv   # desenvolvimento
 """
 
 import argparse
@@ -67,11 +68,12 @@ def tabela_markdown(metricas: dict[str, dict]) -> str:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--teste", type=Path, default=Path("data/teste.csv"))
+    parser.add_argument("--pasta", type=Path, default=Path("resultados"))
     args = parser.parse_args()
 
     teste = pd.read_csv(args.teste)
     resultados = {}
-    for arquivo in sorted(Path("resultados").glob("predicoes_*.jsonl")):
+    for arquivo in sorted(args.pasta.glob("predicoes_*.jsonl")):
         nome = arquivo.stem.removeprefix("predicoes_")
         m = calcular_metricas(teste, carregar_predicoes(arquivo))
         resultados[nome] = m
@@ -79,7 +81,7 @@ def main() -> None:
         junto = m.pop("junto")
         erros = junto[junto["rotulo"] != junto["previsto"]]
         erros[["id", "texto", "rotulo", "previsto", "justificativa"]].to_csv(
-            f"resultados/erros_{nome}.csv", index=False)
+            args.pasta / f"erros_{nome}.csv", index=False)
 
         print(f"\n=== {nome} (n={m['n']}) — matriz de confusão (linhas = real) ===")
         colunas = ROTULOS + ([SEM_RESPOSTA] if (junto["previsto"] == SEM_RESPOSTA).any() else [])
@@ -87,10 +89,10 @@ def main() -> None:
         print(pd.DataFrame(matriz, index=colunas, columns=colunas).to_string())
 
     if not resultados:
-        print("Nenhum arquivo resultados/predicoes_*.jsonl encontrado.")
+        print(f"Nenhum arquivo {args.pasta}/predicoes_*.jsonl encontrado.")
         return
     tabela = tabela_markdown(resultados)
-    Path("resultados/metricas.md").write_text(tabela + "\n", encoding="utf-8")
+    (args.pasta / "metricas.md").write_text(tabela + "\n", encoding="utf-8")
     print("\n" + tabela)
 
 

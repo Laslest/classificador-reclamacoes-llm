@@ -23,7 +23,7 @@ from pathlib import Path
 import pandas as pd
 from pydantic import ValidationError
 
-from reclamacoes.categorias import DEFINICOES, REGRAS_DESEMPATE, Classificacao
+from reclamacoes.categorias import DEFINICOES, PROMPTS, REGRAS_DESEMPATE
 
 MODELO_PADRAO = "gemini-3.5-flash"
 
@@ -34,7 +34,7 @@ class ErroAPI(Exception):
     """A API falhou em todas as tentativas (limite de uso ou instabilidade).
     Não é erro do modelo: o item não é gravado e será refeito ao rodar de novo."""
 
-def montar_instrucoes() -> str:
+def montar_instrucoes(regras: list[str] = REGRAS_DESEMPATE) -> str:
     linhas = [
         "Você classifica reclamações de clientes de um e-commerce brasileiro.",
         "Escolha exatamente UMA categoria: a do motivo PRINCIPAL da reclamação.",
@@ -42,7 +42,7 @@ def montar_instrucoes() -> str:
     ]
     linhas += [f"- {cat.value}: {definicao}" for cat, definicao in DEFINICOES.items()]
     linhas.append("Regras de desempate quando houver mais de um motivo:")
-    linhas += [f"- {regra}" for regra in REGRAS_DESEMPATE]
+    linhas += [f"- {regra}" for regra in regras]
     linhas.append("Responda apenas no formato JSON pedido.")
     return "\n".join(linhas)
 
@@ -81,12 +81,14 @@ class Resultado:
     erro: str | None = None
     tokens_raciocinio: int = 0
     versao_modelo: str | None = None
+    cliente_ja_tem_produto: str | None = None  # só no prompt v2
 
 
 class ClassificadorGemini:
     def __init__(self, client, modelo: str, exemplos: pd.DataFrame | None = None,
-                 max_tentativas: int = 3, espera_base_s: float = 5.0):
+                 max_tentativas: int = 3, espera_base_s: float = 5.0, prompt: str = "v1"):
         self.client = client
+        self.regras, self.schema = PROMPTS[prompt]
         self.modelo = modelo
         self.exemplos = exemplos
         self.max_tentativas = max_tentativas
@@ -96,9 +98,9 @@ class ClassificadorGemini:
         from google.genai import types
 
         return types.GenerateContentConfig(
-            system_instruction=montar_instrucoes(),
+            system_instruction=montar_instrucoes(self.regras),
             response_mime_type="application/json",
-            response_schema=Classificacao,
+            response_schema=self.schema,
             temperature=0,
         )
 
@@ -131,7 +133,7 @@ class ClassificadorGemini:
             versao = getattr(resposta, "model_version", None)
 
             try:
-                saida = Classificacao.model_validate_json(resposta.text or "")
+                saida = self.schema.model_validate_json(resposta.text or "")
             except ValidationError:
                 invalidas += 1
                 ultimo_erro = "JSON inválido"
@@ -139,7 +141,8 @@ class ClassificadorGemini:
 
             return Resultado(id_, saida.categoria.value, saida.justificativa, tentativa,
                              invalidas, latencia, tokens_in, tokens_out,
-                             tokens_raciocinio=tokens_pensando, versao_modelo=versao)
+                             tokens_raciocinio=tokens_pensando, versao_modelo=versao,
+                             cliente_ja_tem_produto=getattr(saida, "cliente_ja_tem_produto", None))
 
         if ultimo_erro and ultimo_erro.startswith("API"):
             raise ErroAPI(ultimo_erro)
@@ -160,6 +163,8 @@ def main() -> None:
     parser.add_argument("--modo", choices=["zero-shot", "few-shot"], required=True)
     parser.add_argument("--teste", type=Path, default=Path("data/teste.csv"))
     parser.add_argument("--treino", type=Path, default=Path("data/treino.csv"))
+    parser.add_argument("--prompt", choices=["v1", "v2"], default="v1",
+                        help="v2 = critério único para entrega (o cliente já tem o produto?)")
     parser.add_argument("--exemplos-por-categoria", type=int, default=2)
     parser.add_argument("--seed", type=int, default=42, help="sorteio dos exemplos do few-shot")    
     parser.add_argument("--intervalo", type=float, default=6.0,
@@ -177,15 +182,19 @@ def main() -> None:
     if args.modo == "few-shot":
         exemplos = escolher_exemplos(pd.read_csv(args.treino), args.exemplos_por_categoria, args.seed)
 
-    classificador = ClassificadorGemini(client, modelo, exemplos)
+    classificador = ClassificadorGemini(client, modelo, exemplos, prompt=args.prompt)
     teste = pd.read_csv(args.teste)
     nome = args.modo if args.modo == "zero-shot" else f"few-shot-s{args.seed}"
-    saida = Path(f"resultados/predicoes_{nome}.jsonl")
-    saida.parent.mkdir(exist_ok=True)
+    if args.prompt != "v1":
+        nome += f"-{args.prompt}"
+    # Rodar em outro arquivo (ex.: o treino) grava em resultados/dev/, longe do teste.
+    pasta = Path("resultados") if args.teste.stem == "teste" else Path("resultados/dev")
+    saida = pasta / f"predicoes_{nome}.jsonl"
+    saida.parent.mkdir(parents=True, exist_ok=True)
     feitos = ids_ja_classificados(saida)
 
     pendentes = teste[~teste["id"].isin(feitos)]
-    print(f"Modelo {modelo} | modo {args.modo} | {len(feitos)} já feitos, {len(pendentes)} pendentes")
+    print(f"Modelo {modelo} | {nome} em {args.teste.name} | {len(feitos)} já feitos, {len(pendentes)} pendentes")
     with saida.open("a", encoding="utf-8") as f:
         for n, (_, linha) in enumerate(pendentes.iterrows(), start=1):
             try:

@@ -5,6 +5,7 @@ As definições aqui são a fonte única de verdade: o guia de rotulagem
 """
 
 from enum import Enum
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -54,3 +55,38 @@ class Classificacao(BaseModel):
         description="Uma frase curta citando o trecho do texto que motivou a categoria.",
         max_length=300,
     )
+
+
+# --- Prompt v2 -------------------------------------------------------------
+# As regras 6 e 10 da v1 se sobrepunham ("demora sem dizer se recebeu" x "está
+# atrasada no presente"), e o modelo trocava nao_recebido por atraso. A v2 junta
+# as duas num critério único e pede para o modelo responder a pergunta antes de
+# escolher a categoria. O critério segue o mesmo guia usado na rotulagem.
+REGRA_ENTREGA = (
+    "Reclamação de entrega ou prazo: decida pela pergunta 'o cliente já está com o produto?'. "
+    "Se ainda está esperando (diz que não chegou, que está atrasado ou em atraso agora, "
+    "'quando chegar', cobra a entrega): nao_recebido. "
+    "Se diz que chegou, ou fala da demora no passado sem dizer que ainda espera: atraso."
+)
+REGRAS_DESEMPATE_V2: list[str] = [
+    regra for i, regra in enumerate(REGRAS_DESEMPATE) if i not in (5, 9)
+] + [REGRA_ENTREGA]
+
+
+class ClassificacaoV2(BaseModel):
+    """Como a v1, mas o modelo responde primeiro se o cliente já tem o produto."""
+
+    cliente_ja_tem_produto: Literal["sim", "nao", "nao_diz"] = Field(
+        description="O cliente já está com o produto? Responda antes de escolher a categoria.",
+    )
+    categoria: Categoria
+    justificativa: str = Field(
+        description="Uma frase curta citando o trecho do texto que motivou a categoria.",
+        max_length=300,
+    )
+
+
+PROMPTS = {
+    "v1": (REGRAS_DESEMPATE, Classificacao),
+    "v2": (REGRAS_DESEMPATE_V2, ClassificacaoV2),
+}
