@@ -54,6 +54,8 @@ Li os 8 casos do zero-shot e separei em três grupos:
 
 **O que eu faria a seguir:** trocar as duas regras de entrega por um critério único ("o cliente diz que já tem o produto?"), ou pedir ao modelo um campo "recebeu o produto: sim/não/não diz" e, na dúvida, priorizar como `nao_recebido`. Qualquer mudança seria ajustada no conjunto de **treino**, com o teste rodado uma única vez no final.
 
+**Tentativa de correção (prompt v2).** Troquei as duas regras de entrega por um critério único ("o cliente já está com o produto?") e pedi para o modelo responder essa pergunta antes da categoria. Testei no conjunto de **treino** (297 itens), para não ajustar o prompt olhando o teste. O erro alvo sumiu (não recebido → atraso: 6 → 0), mas o modelo passou a errar para o outro lado (atraso → não recebido: 1 → 11) e confundiu produto errado com não recebido (1 → 6). O F1 macro caiu de 0,857 para 0,809, então **a v2 não foi para o teste**. Aprendizado: a pergunta "já está com o produto?" é ambígua quando o cliente recebeu o produto errado.
+
 ## Como funciona
 
 1. **Dados:** avaliações com nota 1 ou 2 do [Brazilian E-Commerce Public Dataset by Olist](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce). Textos com menos de 20 caracteres e duplicados são removidos.
